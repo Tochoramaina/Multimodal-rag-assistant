@@ -1,7 +1,9 @@
 import os
 import time
 import base64
-from fastapi import FastAPI
+import shutil
+from fastapi import FastAPI,UploadFile, File, HTTPException
+from ingest import ingest_single_pdf, DATA_PATH, PERSIST_DIRECTORY
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
@@ -11,12 +13,12 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from sentence_transformers import CrossEncoder
 
 load_dotenv()
+os.makedirs(DATA_PATH, exist_ok=True)
 
 app = FastAPI(title="Mulimodal RAG BACkEND WITH RERANKER")
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-db = Chroma(persist_directory="./db/chroma_db", embedding_function=embeddings)
-
+db = Chroma(persist_directory=PERSIST_DIRECTORY, embedding_function=embeddings, collection_metadata={"hnsw:space": "cosine"})
 reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 
@@ -38,6 +40,37 @@ def call_gemini_with_retry(contents, model_name="gemini-3.8-flash", max_retries=
                 time.sleep(2**(attempt + 1))
             else:
                 raise e
+@app.post("/upload")
+async def upload_pdf(file:UploadFile=File(...)):
+    if not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only pdf files are allowed!")
+    # Sanitizing a  filename to prevent directory traversal
+    safe_filename = os.path.basename(file.filename)
+    save_path = os.path.join(DATA_PATH, safe_filename)
+    
+    with open(save_path, 'wb') as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    chunks_added = ingest_single_pdf(save_path)
+    return{
+        "filename": safe_filename,
+        "chunks_added": chunks_added,
+        "message": f"Successfully indexed {safe_filename} ({chunks_added} chunks)"
+    }
+@app.get("/documents"):
+def list_documents():
+    files = [f for f in os.listdir(DATA_PATH) if f.lower().endswith(".pdf")]
+    return {"documents": files}
+
+@app.delete("/reset")
+def reset_knowledge_base():
+    global db 
+    for f in os.listdir(DATA_PATH):
+        if f.lower().endswith(".pdf"):
+            os.remove(os.path.join(DATA_PATH, f))
+    if os.path.exists(PERSIST_DIRECTORY):
+        shutil.rmtree(PERSIST_DIRECTORY)
+    db = Chroma(persist_directory=PERSIST_DIRECTORY, embedding_function=embeddings, collection_metadata={"hnsw:space": "cosine"})
+    return {"message": "Knowledge base cleared!"}
 
 @app.post("/chat")
 def chat_endpoint(request: QueryRequest):
