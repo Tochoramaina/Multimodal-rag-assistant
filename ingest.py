@@ -28,7 +28,7 @@ def is_valid_image(image_b64:str) -> bool:
         return False
     try:
         image_bytes = base64.b64decode(image_b64) 
-        with Image.open(io.BytesIO(img_bytes)) as img:
+        with Image.open(io.BytesIO(image_bytes)) as img:
             width, height = img.size 
             return width >= MIN_IMAGE_DIMENSION and height >= MIN_IMAGE_DIMENSION
     except Exception:
@@ -44,8 +44,9 @@ def summarize_multimodal_chunk(text:str, table_html:str =None, image_b64:str=Non
         contents.append(f"HTML Table:\n{table_html}\n")
     if image_b64:
         contents.append(
-            types.Part.from_bytes(data=base64.b64decode(image_b64),
-                mime_type="image/jpeg")
+            img_bytes = base64.b64decode(image_b64)
+            mime_type = "image/png" if img_bytes.startswith("b\x89PNG") else "image/jpeg"
+            contents.append(types.Part.from_bytes(data=img_bytes, mime_type=mime_type))
             )
     for attempt in range(max_retries):
         time.sleep(1.5)
@@ -80,7 +81,7 @@ def process_single_chunk(args:tuple[int, int, object, str]) -> Document:
         page_content = chunk.text 
     metadata = {
        "source": filepath,
-       "chunk_idex": idx,
+       "chunk_index": idx,
        "has_table": bool(tables),
        "has_image": bool(images),
        "raw_table_html": tables[0] if tables else "",
@@ -105,8 +106,22 @@ def process_pdf_to_documents(filepath:str) -> list[Document]:
         langchain_docs = list(executor.map(process_single_chunk, tasks))
     return langchain_docs
 
+def ingest_single_pdf(filepath: str) -> str:
+    print("appending a single uploaded pdf into the existing vector database")
+    docs = process_pdf_to_documents(filepath)
+    if not docs:
+        return 0
+    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+    vector_db = Chroma(
+        persist_directory=PERSIST_DIRECTORY,
+        embeddings=embeddings,
+        collection_metadata= {"hnsw:space": "cosine"}
+        )
+    vector_db.add_documents(docs)
+    return len(docs)
 
 def build_vector_store():
+    os.makedirs(DATA_PATH, exist_ok=True)
     pdf_files = [
     os.path.join(DATA_PATH, f) for f in os.listdir(DATA_PATH) if f.lower().endswith(".pdf")
     ]
