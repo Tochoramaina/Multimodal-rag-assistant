@@ -166,6 +166,10 @@ for msg in st.session_state.messages:
             render_sources(msg['sources'], show_inline_image=msg.get("show_inline_image", False))
 
 if prompt := st.chat_input("Ask a question aboutt the text, tables or figures ..."):
+    prior_history = [
+    {"role": m["role"], "content": m["content"]}
+    for m in st.session_state.messages[-6:]
+    ]
     st.session_state.messages.append({"role": "user", "content": prompt})
     with  st.chat_message("user"):
         st.markdown(prompt)
@@ -180,6 +184,9 @@ if prompt := st.chat_input("Ask a question aboutt the text, tables or figures ..
                 data = response.json()
                 answer = data.get("answer", "No answer returned.")
                 sources = data.get("sources", [])
+                rewritten = data.get("rewritten_query", prompt)
+                if rewritten.strip().lower() != prompt.strip().lower():
+                    st.caption(f"*Searched for:* {rewritten}")
 
                 st.markdown(answer)
                 render_sources(sources, show_inline_image=trigger_inline)
@@ -187,7 +194,8 @@ if prompt := st.chat_input("Ask a question aboutt the text, tables or figures ..
                     "role": "assistant",
                     "content": answer,
                     "sources": sources,
-                    "show_inline_image": trigger_inline
+                    "show_inline_image": trigger_inline,
+                    "rewritten_query": rewritten
                     })
             except requests.exceptions.RequestException as e:
                 st.error(f"Backend error: {e}")
