@@ -22,8 +22,13 @@ db = Chroma(persist_directory=PERSIST_DIRECTORY, embedding_function=embeddings, 
 reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 
+class ChatMessage(BaseModel):
+    role: str 
+    contents: str
+
 class QueryRequest(BaseModel):
     question: str
+    history: list[ChatMessage] = []
 
 def call_gemini_with_retry(contents, model_name="gemini-3.8-flash", max_retries=4):
     for attempt in range(max_retries):
@@ -40,6 +45,28 @@ def call_gemini_with_retry(contents, model_name="gemini-3.8-flash", max_retries=
                 time.sleep(2**(attempt + 1))
             else:
                 raise e
+def rewrite_query_with_history(question: str, history: list[ChatMessage]) -> str:
+    if not history:
+        return question 
+    # Keeping the last 4 messages (2 user + 2 assistant turns) for fast, focused context
+    recent_turns = "\n".join(f"{msg.role.capitalize()}: {msg.content}" for msg in history[-4:])
+    prompt = (
+        "Given the conversation history below and the user's latest follow-up question, "
+        "rewrite the follow-up question into a self-contained, standalone search query "
+        "by resolving pronouns and references (e.g., 'it', 'that table', 'the big model'). "
+        "If the question is already standalone, return it unchanged. "
+        "Output ONLY the rewritten query text—no quotes, explanations, or prefixes.\n\n"
+        f"Conversation History:\n{recent_turns}\n\n"
+        f"Follow-up Question: {question}\n"
+        "Standalone Search Query:"
+    )
+    try:
+        rewritten = call_gemini_with_retry(prompt)
+        return rewritten if rewritten else question
+    except Exception:
+        return question
+
+
 @app.post("/upload")
 async def upload_pdf(file:UploadFile=File(...)):
     if not file.filename.lower().endswith(".pdf"):
@@ -74,16 +101,23 @@ def reset_knowledge_base():
 
 @app.post("/chat")
 def chat_endpoint(request: QueryRequest):
-    initial_docs = db.similarity_search(request.question, k=10)
+    standalone_query = rewrite_query_with_history(request.question, request.history)
+    initial_docs = db.similarity_search(standalone_query, k=10)
     if not initial_docs:
-        return {"answer": "No relevant documents found in the database.", "sources": []}
-    pairs = [[request.question, doc.page_content] for doc in initial_docs]
+        return {"answer": "No relevant documents found in the database.", "sources": [], "rewritten_query": standalone_query}
+    pairs = [[standalone_query, doc.page_content] for doc in initial_docs]
     scores = reranker.predict(pairs)
     scored_docs = sorted(zip(scores, initial_docs), key=lambda x: x[0], reverse=True)
     top_docs = [doc for _, doc in scored_docs[:3]]
     multimodal_contents = [
-    "Answer the user's question strictly using the provided document text, HTML tables, and images.\n\n"
+    "Answer the user's question strictly using the provided document text, HTML tables, and images."
+    "Use the recent conversation history only to understand follow-up context.\n\n"
     ]
+    if request.history:
+        recent_chat = "\n".join(
+            f"{m.role.capitalize()}: {m.content}" for m in request.history[-4:]
+            )
+        multimodal_contents.append(f"--- Recent Conversation ---\n{recent_chat}\n\n")
     sources_used = []
     for i, doc in enumerate(top_docs):
         multimodal_contents.append(f"--- Document {i + 1} ---\n{doc.page_content}\n")
@@ -99,6 +133,7 @@ def chat_endpoint(request: QueryRequest):
         sources_used.append({
             "source": os.path.basename(doc.metadata.get("source", "unknown")),
             "chunk_index": doc.metadata.get("chunk_index", -1),
+            "page_number": doc.metadata.get("page_number", -1)
             "has_table": doc.metadata.get("has_table", False),
             "has_image": doc.metadata.get("has_image", False),
             "raw_table_html": raw_table,
@@ -106,4 +141,4 @@ def chat_endpoint(request: QueryRequest):
             })
     multimodal_contents.append(f"\nUser Question: {request.question}")
     answer = call_gemini_with_retry(multimodal_contents)
-    return {"answer": answer, "sources": sources_used}
+    return {"answer": answer, "sources": sources_used, "rewritten_query": standalone_query}
