@@ -83,21 +83,18 @@ async def upload_pdf(file:UploadFile=File(...)):
         "chunks_added": chunks_added,
         "message": f"Successfully indexed {safe_filename} ({chunks_added} chunks)"
     }
-@app.get("/documents"):
+@app.get("/documents")
 def list_documents():
     files = [f for f in os.listdir(DATA_PATH) if f.lower().endswith(".pdf")]
     return {"documents": files}
 
 @app.delete("/reset")
 def reset_knowledge_base():
-    global db 
     for f in os.listdir(DATA_PATH):
         if f.lower().endswith(".pdf"):
             os.remove(os.path.join(DATA_PATH, f))
-    if os.path.exists(PERSIST_DIRECTORY):
-        shutil.rmtree(PERSIST_DIRECTORY)
-    db = Chroma(persist_directory=PERSIST_DIRECTORY, embedding_function=embeddings, collection_metadata={"hnsw:space": "cosine"})
-    return {"message": "Knowledge base cleared!"}
+    db.reset_collection()
+    return {"message": "Knowledge base cleared"}
 
 @app.post("/chat")
 def chat_endpoint(request: QueryRequest):
@@ -133,7 +130,7 @@ def chat_endpoint(request: QueryRequest):
         sources_used.append({
             "source": os.path.basename(doc.metadata.get("source", "unknown")),
             "chunk_index": doc.metadata.get("chunk_index", -1),
-            "page_number": doc.metadata.get("page_number", -1)
+            "page_number": doc.metadata.get("page_number", -1),
             "has_table": doc.metadata.get("has_table", False),
             "has_image": doc.metadata.get("has_image", False),
             "raw_table_html": raw_table,

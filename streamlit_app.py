@@ -146,11 +146,11 @@ with st.expander("Knowledge Base and Upload Pdf", expanded=False):
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("Clear Chat", use_container_width=True):
+        if st.button("Clear Chat",key="clear_chat_btn", use_container_width=True):
             st.session_state.messages = []
             st.rerun()
     with col2:
-        if st.button("Clear Chat", use_container_width=True):
+        if st.button("Clear Chat", key="reset_kb_btn",use_container_width=True):
             try:
                 requests.delete(f"{BACKEND_BASE}/reset", timeout=30)
                 st.session_state.messages = []
@@ -179,7 +179,7 @@ if prompt := st.chat_input("Ask a question aboutt the text, tables or figures ..
     with st.chat_message("assistant"):
         with st.spinner("Retrieving multimodal context and generating answer...."):
             try:
-                response = requests.post(API_URL, json={"question": prompt}, timeout=200)
+                response = requests.post(API_URL, json={"question": prompt, "history": prior_history},timeout=200)
                 response.raise_for_status()
                 data = response.json()
                 answer = data.get("answer", "No answer returned.")
