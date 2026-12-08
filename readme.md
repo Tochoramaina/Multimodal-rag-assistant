@@ -1,4 +1,4 @@
-# DoCu Assistant - MultimModal PDF RAG Pipeline 
+## DoCU Assistant: Multimodal RAG with Cross-Encoder Reranking
 This is a local Retrieval-Augmented Generation(RAG) system built to parse, index and query complete pdf documents containing dense prose, structured tables and technical figures. Instead of flattening pdfs into plain text which might destroy tabular relationships and discard diagrams, this pipeline partition documents into atomic elements, summarizes visual and tabular blocks at ingestion time, stores raw HTML tables nd base64 images alongside dense embeddings in ChromaDB and reranks retrieved candidates with CrossEncoder before passing multimodal context to Gemini.
 
 
@@ -110,7 +110,7 @@ Open 'http://localhost:8501' in your browser to uploadpdfs and ask questions acr
 * **Two-Stage Retrieval + Cross-Encoder Reranking:** Bi-encoder embeddings (`all-MiniLM-L6-v2`) provide fast initial recall (`k=10`), while a Cross-Encoder (`ms-marco-MiniLM-L-6-v2`) scores exact `(query, passage)` attention pairs to promote the most relevant text, table, or figure chunk into the top 3 context slots.
 * **Dual Representation for Tables & Figures:** At ingestion time, visual and tabular blocks are summarized into dense text so semantic vector search can find them, while the unmodified `raw_table_html` and `raw_image_b64` are stored in metadata and passed directly to Gemini at inference time to prevent summarization loss.
 * **Conversational Query Rewriting:** Follow-up questions containing pronouns (e.g., *"How long did it train?"*) are rewritten into standalone queries using the last 4 chat messages before hitting ChromaDB, skipping the extra LLM call on single-turn queries.
-* **Transient Error Resilience & Model Failover:** Both ingestion and inference wrap Gemini API calls with exponential backoff and automatic model fallback (`gemini-3.8-flash` -> `gemini-2.5-flash`) to handle `429` rate limits and `503` service spikes gracefully.
+* **Transient Error Resilience:** Both ingestion and inference wrap Gemini API calls with exponential backoff and model(`gemini-3.8-flash`) to handle `429` rate limits and `503` service spikes gracefully.
 * **Windows-Safe Collection Resets:** Uses Chroma's `db.reset_collection()` rather than deleting `./db/chroma_db` via `shutil.rmtree()`, avoiding `[WinError 32]` file-lock collisions on open HNSW memory-mapped index files (`data_level0.bin`).
 
 ---
